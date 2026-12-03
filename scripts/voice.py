@@ -132,9 +132,16 @@ def list_voices(key):
 
 
 # ElevenLabs premade voices (stable public IDs) - used when the key cannot list voices (no voices_read permission)
-BUILTIN = {"brian": "nPczCjzI2devNBz1zQrb", "daniel": "onwK4e9ZLuTAKqWW03F9", "adam": "pNInz6obpgDQGcFmaJgB",
-           "sarah": "EXAVITQu4vr4xnSDxMaL", "river": "SAz9YHcvj6GT2YYXdXww", "george": "JBFqnCBsd6RMkjVDRZzb",
-           "roger": "CwhRBWXzGAHq8TQ4Fs17"}
+BUILTIN = {
+    # Legacy default aliases mapped to ElevenLabs' official replacements (defaults expire Dec 31, 2026)
+    "brian": "8dEUmyPMdDdK91vboYih", "sawyer": "8dEUmyPMdDdK91vboYih",
+    "daniel": "fnYMz3F5gMEDGMWcH1ex", "finley": "fnYMz3F5gMEDGMWcH1ex",
+    "adam": "pNInz6obpgDQGcFmaJgB",
+    "sarah": "OZ0L6eISlOejga3XjDFt", "talia": "OZ0L6eISlOejga3XjDFt",
+    "river": "dvbL7qkNGZY1IqPGZAjM", "elowen": "dvbL7qkNGZY1IqPGZAjM",
+    "george": "6WwXjDDEMyNmFG95zycZ", "eldrin": "6WwXjDDEMyNmFG95zycZ",
+    "roger": "gOupLcAkjEnguROwi4oS", "darian": "gOupLcAkjEnguROwi4oS",
+}
 
 
 def resolve_voice(key, want):
