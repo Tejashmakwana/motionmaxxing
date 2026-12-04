@@ -231,7 +231,7 @@ const cleanup = async () => { try { await browser?.close(); } catch {} };
   await page.setViewport(W, H, scale);
   console.error(`page: ${W}x${H} @${scale}x  seek=${info.strategy}${info.timelines.length ? ' [' + info.timelines.join(',') + ']' : ''}  videos=${info.videos}  duration=${info.duration ?? '?'} (${info.durationFrom || 'none'})`);
   if (info.strategy === 'none') console.error('warn: no seek mechanism found (__seek / __timelines / gsap) - frames will be a static page');
-  const seek = (t) => page.eval(`window.__mdFrame(${t})`, { timeout: frameTimeout * 1000 });
+  const seek = (t) => page.eval(`window.__mdFrame(${t})`, { timeout: frameTimeout * 1000 }).catch((e) => { throw /timeout after/.test(e.message) ? new Error(`${e.message} seeking t=${t}s (raise --frame-timeout)`) : e; });
   await seek(0); // settle at t=0 once
 
   // fast: only for frames piped into ffmpeg, never for a still that is kept on disk (see shot()).
