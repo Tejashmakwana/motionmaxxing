@@ -27,7 +27,9 @@
 //   --grain-seed 7      seed for --grain (default 7)
 //   --no-skip-hidden    seek <video>s that are hidden too (needed only when a hidden one feeds a canvas/WebGL texture)
 //   --frame-timeout 30  seconds one seek may take before the render fails (each sub-frame with --shutter). Raise it when
-//                       a slow page fails with "timeout after 30000ms"; <video> seeks keep their own 3s wait
+//                       a slow page fails with "timeout after ...ms seeking t=..."; that error names the budget to beat,
+//                       which is not always this default - an unflagged t=0 settle keeps the 60s it has always had, and
+//                       passing this flag caps the settle too. <video> seeks keep their own 3s wait
 //
 // Events: if the page exposes window.__events = [{t, frame, type, label}, ...] (cuts, shows, hides, hits - filled by the
 // composition while it is seeked, or up front), it is read AFTER rendering and written to <out>.events.json beside the MP4
@@ -51,7 +53,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { launchChrome, parseArgs, die, helpFrom } from './_cdp.mjs';
+import { launchChrome, parseArgs, die, helpFrom, EVAL_TIMEOUT_MS } from './_cdp.mjs';
 
 const HELP = helpFrom(import.meta.url);
 const { pos, opt } = parseArgs(process.argv.slice(2), {
@@ -68,6 +70,12 @@ const format = opt.format || 'jpeg';
 if (!['jpeg', 'png'].includes(format)) die('--format must be jpeg or png');
 const frameTimeout = num(opt['frame-timeout'], 30, 'frame-timeout');
 if (!(frameTimeout > 0 && frameTimeout <= 2147483)) die('--frame-timeout must be a positive number of seconds, at most 2147483');
+// The t=0 settle and a frame seek have always had DIFFERENT budgets: the settle passed no timeout and so ran on
+// page.eval's default, while frame seeks were capped at 30s. Keep both when the flag is absent - a flag added to
+// RAISE a budget must not quietly lower one, and defaulting the settle to 30 did exactly that. Taken from
+// _cdp.mjs rather than restated, so the settle cannot drift from the default it is meant to keep.
+// An explicit --frame-timeout governs both, so lowering it still fails fast at t=0.
+const settleTimeout = opt['frame-timeout'] !== undefined ? frameTimeout : EVAL_TIMEOUT_MS / 1000;
 const shutterOn = opt.shutter !== undefined;
 const shutter = shutterOn ? num(opt.shutter, 180, 'shutter') : 0;
 if (shutterOn && !(shutter > 0 && shutter <= 360)) die('--shutter is an angle in degrees, 0 < angle <= 360 (180 is the film default)');
@@ -231,8 +239,19 @@ const cleanup = async () => { try { await browser?.close(); } catch {} };
   await page.setViewport(W, H, scale);
   console.error(`page: ${W}x${H} @${scale}x  seek=${info.strategy}${info.timelines.length ? ' [' + info.timelines.join(',') + ']' : ''}  videos=${info.videos}  duration=${info.duration ?? '?'} (${info.durationFrom || 'none'})`);
   if (info.strategy === 'none') console.error('warn: no seek mechanism found (__seek / __timelines / gsap) - frames will be a static page');
-  const seek = (t) => page.eval(`window.__mdFrame(${t})`, { timeout: frameTimeout * 1000 }).catch((e) => { throw /timeout after/.test(e.message) ? new Error(`${e.message} seeking t=${t}s (raise --frame-timeout)`) : e; });
-  await seek(0); // settle at t=0 once
+  // e.timeout marks our own budget running out (set in _cdp.mjs). Matching the message instead would also catch a
+  // composition whose own __seek rejects with the word timeout in it, and tell its author to raise a flag that
+  // cannot help - the page threw, so it will throw just as fast with a bigger budget.
+  // The advice names the budget that expired, because that is not always --frame-timeout's default: an unflagged
+  // settle expires at EVAL_TIMEOUT_MS, so a bare "raise --frame-timeout" would read as "raise it from 30" and
+  // any value below that would LOWER the budget and fail sooner. Keep .timeout on the re-wrap so a caller that
+  // one day retries on timeout still sees it.
+  const seek = (t, budget = frameTimeout) => page.eval(`window.__mdFrame(${t})`, { timeout: budget * 1000 })
+    .catch((e) => {
+      if (!e.timeout) throw e;
+      throw Object.assign(new Error(`${e.message} seeking t=${t}s (raise --frame-timeout above ${budget})`), { timeout: true });
+    });
+  await seek(0, settleTimeout); // settle at t=0 once
 
   // fast: only for frames piped into ffmpeg, never for a still that is kept on disk (see shot()).
   const grab = async (t) => { await seek(t); return page.shot({ format: stillMode ? 'png' : format, quality: 92, fast: !stillMode }); };

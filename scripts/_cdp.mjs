@@ -1,5 +1,5 @@
 // _cdp.mjs - shared zero-dependency Chrome DevTools Protocol helper (used by brand.mjs and render.mjs).
-// Not a CLI. Exports: findChrome, launchChrome, CDP, parseArgs, die.
+// Not a CLI. Exports: findChrome, launchChrome, CDP, parseArgs, die, helpFrom, EVAL_TIMEOUT_MS.
 //
 //   const br = await launchChrome({ args: [...extra flags] });
 //   const page = await br.newPage({ width: 1920, height: 1080, scale: 1 });
@@ -11,6 +11,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 export function die(msg, code = 1) { console.error(`error: ${msg}`); process.exit(code); }
+
+// Budget for a page.eval that does not ask for one. Exported because render.mjs has to KNOW it, not just inherit
+// it: it keeps the t=0 settle on this budget while capping frame seeks lower, and names the expired budget in its
+// error. A call that passes its own timeout is stating a budget for that operation and is NOT this default spelled
+// out - render.mjs's __mdPrepare, lint.mjs's __lintPrepare and brand.mjs all do, and they do not move with this.
+// send()'s own default below is a third thing again - how long to wait for any CDP reply - and only coincides.
+export const EVAL_TIMEOUT_MS = 60000;
 
 // Leading '//' comment block of a script, used as --help text.
 export function helpFrom(metaUrl) {
@@ -81,7 +88,14 @@ export class CDP {
     return new Promise((res, rej) => {
       if (this.closed) return rej(new Error(`${method}: connection closed`));
       const id = ++this.id;
-      const timer = setTimeout(() => { this.pending.delete(id); rej(new Error(`${method}: timeout after ${timeout}ms`)); }, timeout);
+      // Flagged so a caller can tell this budget running out from every other rejection send() produces - a
+      // protocol error, a closed connection - and from a page exception, which does not reach here at all:
+      // Runtime.evaluate RESOLVES with exceptionDetails, and eval() below turns that into a separate Error.
+      // Only a timeout is worth telling a caller to raise a budget over, and only this branch is one.
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        const e = new Error(`${method}: timeout after ${timeout}ms`); e.timeout = true; rej(e);
+      }, timeout);
       this.pending.set(id, { res, rej, method, timer });
       this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
@@ -134,7 +148,7 @@ export async function launchChrome({ args = [], width = 1920, height = 1080, hea
       async setViewport(vw, vh, s = 1) {
         await send('Emulation.setDeviceMetricsOverride', { width: vw, height: vh, deviceScaleFactor: s, mobile: false });
       },
-      async eval(expression, { timeout = 60000 } = {}) {
+      async eval(expression, { timeout = EVAL_TIMEOUT_MS } = {}) {
         const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, timeout);
         if (r.exceptionDetails) {
           const d = r.exceptionDetails;
