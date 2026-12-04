@@ -26,6 +26,8 @@
 //                       films, it kills banding; ffmpeg noise strength = grain x 100, same seed => same bytes). Works without --shutter.
 //   --grain-seed 7      seed for --grain (default 7)
 //   --no-skip-hidden    seek <video>s that are hidden too (needed only when a hidden one feeds a canvas/WebGL texture)
+//   --frame-timeout 30  seconds one seek may take before the render fails (each sub-frame with --shutter). Raise it when
+//                       a slow page fails with "timeout after 30000ms"; <video> seeks keep their own 3s wait
 //
 // Events: if the page exposes window.__events = [{t, frame, type, label}, ...] (cuts, shows, hides, hits - filled by the
 // composition while it is seeked, or up front), it is read AFTER rendering and written to <out>.events.json beside the MP4
@@ -55,7 +57,7 @@ const HELP = helpFrom(import.meta.url);
 const { pos, opt } = parseArgs(process.argv.slice(2), {
   help: 'bool', fps: 's', width: 's', height: 's', from: 's', to: 's', duration: 's', audio: 's', crf: 's',
   preset: 's', scale: 's', format: 's', still: 's', shutter: 's', subframes: 's', grain: 's', 'grain-seed': 's',
-  'no-skip-hidden': 'bool',
+  'no-skip-hidden': 'bool', 'frame-timeout': 's',
 });
 if (opt.help || pos.length < 1) { console.log(HELP); process.exit(opt.help ? 0 : 1); }
 
@@ -64,6 +66,8 @@ const fps = num(opt.fps, 30, 'fps'), scale = num(opt.scale, 1, 'scale'), crf = n
 if (fps <= 0 || scale <= 0 || scale > 4) die('bad --fps/--scale');
 const format = opt.format || 'jpeg';
 if (!['jpeg', 'png'].includes(format)) die('--format must be jpeg or png');
+const frameTimeout = num(opt['frame-timeout'], 30, 'frame-timeout');
+if (!(frameTimeout > 0 && frameTimeout <= 2147483)) die('--frame-timeout must be a positive number of seconds, at most 2147483');
 const shutterOn = opt.shutter !== undefined;
 const shutter = shutterOn ? num(opt.shutter, 180, 'shutter') : 0;
 if (shutterOn && !(shutter > 0 && shutter <= 360)) die('--shutter is an angle in degrees, 0 < angle <= 360 (180 is the film default)');
@@ -230,7 +234,7 @@ const cleanup = async () => { try { await browser?.close(); } catch {} };
   await page.eval('window.__mdFrame(0)'); // settle at t=0 once
 
   // fast: only for frames piped into ffmpeg, never for a still that is kept on disk (see shot()).
-  const grab = async (t) => { await page.eval(`window.__mdFrame(${t})`, { timeout: 30000 }); return page.shot({ format: stillMode ? 'png' : format, quality: 92, fast: !stillMode }); };
+  const grab = async (t) => { await page.eval(`window.__mdFrame(${t})`, { timeout: frameTimeout * 1000 }); return page.shot({ format: stillMode ? 'png' : format, quality: 92, fast: !stillMode }); };
 
   // window.__events -> JSON file (read after seeking, so events registered lazily by the timeline are included)
   const saveEvents = async (file) => {
